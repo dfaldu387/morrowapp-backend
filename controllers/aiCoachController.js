@@ -247,20 +247,28 @@ exports.subscribe = async (req, res, next) => {
     }
     subscribeNonces.delete(req.user.id);
 
-    await pool.query(
+    // Only reset the monthly count when the user becomes a subscriber; activating again
+    // (e.g. Restore Purchases) must not hand out a fresh 50 messages.
+    const result = await pool.query(
       `INSERT INTO ai_usage (user_id, is_subscribed, period_messages, period_start, updated_at)
        VALUES ($1, true, 0, CURRENT_DATE, NOW())
-       ON CONFLICT (user_id) DO UPDATE SET is_subscribed = true, period_messages = 0, period_start = CURRENT_DATE, updated_at = NOW()`,
+       ON CONFLICT (user_id) DO UPDATE SET
+         period_messages = CASE WHEN ai_usage.is_subscribed THEN ai_usage.period_messages ELSE 0 END,
+         period_start = CASE WHEN ai_usage.is_subscribed THEN ai_usage.period_start ELSE CURRENT_DATE END,
+         is_subscribed = true,
+         updated_at = NOW()
+       RETURNING period_messages`,
       [req.user.id]
     );
+    const used = result.rows[0].period_messages;
 
     console.log(`[Subscribe] User ${req.user.id} subscribed with product: ${productId}`);
 
     res.json({
       message: 'Subscription activated',
-      used: 0,
+      used,
       limit: SUBSCRIBER_MESSAGE_LIMIT,
-      remaining: SUBSCRIBER_MESSAGE_LIMIT,
+      remaining: Math.max(0, SUBSCRIBER_MESSAGE_LIMIT - used),
       isSubscribed: true,
     });
   } catch (err) {

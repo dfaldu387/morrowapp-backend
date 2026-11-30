@@ -22,6 +22,10 @@ const errorHandler = require('./middleware/errorHandler');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+// Render sits behind a proxy: trust one hop so req.ip is the client's IP, not the proxy's.
+// Without this, every user shares one rate-limit bucket.
+app.set('trust proxy', 1);
+
 // Middleware
 app.use(helmet());
 app.use(cors());
