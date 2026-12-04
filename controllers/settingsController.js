@@ -25,7 +25,7 @@ exports.update = async (req, res, next) => {
   try {
     const {
       viewMode, selectedCategory, showCompletedToday, themeMode,
-      weekStartDay, hapticFeedback, remindersEnabled, reminderTime, autoTheme,
+      weekStartDay, hapticFeedback, remindersEnabled, reminderTime, autoTheme, accentColor,
     } = req.body;
 
     const updates = [];
@@ -41,6 +41,7 @@ exports.update = async (req, res, next) => {
     if (remindersEnabled !== undefined) { updates.push(`reminders_enabled = $${i++}`); values.push(remindersEnabled); }
     if (reminderTime !== undefined) { updates.push(`reminder_time = $${i++}`); values.push(reminderTime); }
     if (autoTheme !== undefined) { updates.push(`auto_theme = $${i++}`); values.push(autoTheme); }
+    if (accentColor !== undefined) { updates.push(`accent_color = $${i++}`); values.push(accentColor); }
 
     if (updates.length === 0) {
       return res.status(400).json({ error: 'No fields to update' });
@@ -81,5 +82,6 @@ function formatSettings(row) {
     remindersEnabled: row.reminders_enabled,
     reminderTime: row.reminder_time,
     autoTheme: row.auto_theme,
+    accentColor: row.accent_color,
   };
 }

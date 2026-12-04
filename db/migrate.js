@@ -63,6 +63,7 @@ const migration = `
     reminders_enabled   BOOLEAN DEFAULT FALSE,
     reminder_time       VARCHAR(5) DEFAULT '09:00',
     auto_theme          BOOLEAN DEFAULT FALSE,
+    accent_color        VARCHAR(20) DEFAULT '#FE8DA1',
     updated_at          TIMESTAMPTZ DEFAULT NOW()
   );
 
@@ -114,6 +115,18 @@ const migration = `
     created_at    TIMESTAMPTZ DEFAULT NOW(),
     UNIQUE(user_id, category_id)
   );
+
+  -- User goals (onboarding)
+  CREATE TABLE IF NOT EXISTS user_goals (
+    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id       UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    goal_id       VARCHAR(100) NOT NULL,
+    goal_name     VARCHAR(255) NOT NULL,
+    created_at    TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE(user_id, goal_id)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_user_goals_user_id ON user_goals(user_id);
 
   -- AI usage tracking
   CREATE TABLE IF NOT EXISTS ai_usage (

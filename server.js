@@ -80,6 +80,7 @@ app.use('/api/achievements', require('./routes/achievements'));
 app.use('/api/ai-coach', rateLimit(60 * 1000, 30, req => req.headers.authorization || req.ip), require('./routes/aiCoach'));
 app.use('/api/notifications', require('./routes/notifications'));
 app.use('/api/categories', require('./routes/categories'));
+app.use('/api/goals', require('./routes/goals'));
 app.use('/api/admin', rateLimit(15 * 60 * 1000, 50, req => req.ip), require('./routes/admin'));
 
 // Health check

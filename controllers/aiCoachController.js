@@ -5,7 +5,7 @@ const crypto = require('crypto');
 const subscribeNonces = new Map(); // userId -> { nonce, expiresAt }
 
 const HISTORY_RETENTION_DAYS = 7;
-const FREE_MESSAGE_LIMIT = 5;
+const FREE_MESSAGE_LIMIT = 50;
 const SUBSCRIBER_MESSAGE_LIMIT = 50;
 
 // Initialize OpenAI client (only if API key is configured)
@@ -147,6 +147,18 @@ exports.sendMessage = async (req, res, next) => {
       // categories tables may not exist yet — continue without them
     }
 
+    // Fetch user goals (from onboarding)
+    let userGoals = [];
+    try {
+      const goalsResult = await pool.query(
+        'SELECT goal_id, goal_name FROM user_goals WHERE user_id = $1',
+        [req.user.id]
+      );
+      userGoals = goalsResult.rows.map(r => ({ id: r.goal_id, name: r.goal_name }));
+    } catch (e) {
+      // user_goals table may not exist yet — continue without them
+    }
+
     // Get recent chat history for OpenAI context
     const chatHistory = await pool.query(
       'SELECT message, is_user FROM ai_chat_messages WHERE user_id = $1 ORDER BY created_at DESC LIMIT 20',
@@ -158,7 +170,7 @@ exports.sendMessage = async (req, res, next) => {
     let response;
     if (openai) {
       try {
-        response = await generateOpenAIResponse(message, habitData, recentMessages, selectedCategories, req.user.id);
+        response = await generateOpenAIResponse(message, habitData, recentMessages, selectedCategories, req.user.id, userGoals);
       } catch (err) {
         console.error('[AI Coach] OpenAI failed, falling back to local engine:', err.message);
         response = generateResponse(message, habitData);
@@ -352,7 +364,7 @@ exports.clearHistory = async (req, res, next) => {
 
 // --- OpenAI-powered response engine ---
 
-function buildSystemPrompt(habitData, selectedCategories) {
+function buildSystemPrompt(habitData, selectedCategories, userGoals) {
   const today = formatDate(new Date());
   const hour = new Date().getHours();
   const timeOfDay = hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening';
@@ -363,6 +375,8 @@ function buildSystemPrompt(habitData, selectedCategories) {
     ...selectedCategories.map(c => c.name),
     ...habitCategories,
   ])];
+
+  const goalNames = (userGoals || []).map(g => g.name);
 
   const habitSummaries = habitData.map(h => {
     const streak = getStreakInfo(h.completedDates);
@@ -385,6 +399,7 @@ function buildSystemPrompt(habitData, selectedCategories) {
 
 CURRENT CONTEXT:
 - Date: ${today} (${timeOfDay})
+- User's personal goals (selected during onboarding): ${goalNames.length > 0 ? goalNames.join(', ') : 'None selected'}
 - User's interest categories (selected during onboarding): ${interestCategories.length > 0 ? interestCategories.join(', ') : 'None selected'}
 - Categories with active habits: ${habitCategories.length > 0 ? habitCategories.join(', ') : 'None yet'}
 - Total active habits: ${habitData.length}
@@ -397,20 +412,21 @@ USER'S HABITS:
 ${habitSummaries.length > 0 ? habitSummaries.join('\n') : 'No habits set up yet.'}
 
 GUIDELINES:
-1. Use the user's ACTUAL habit data and categories to give personalized advice. Reference their specific habits by name and emoji.
-2. When suggesting NEW habits, prioritize the user's interest categories (${allCategoryNames.join(', ') || 'none yet'}). Especially suggest habits for interest categories where they don't have any habits yet. Don't suggest habits they already have.
-3. Keep responses concise (2-4 short paragraphs max). Use **bold** for emphasis.
-4. When giving stats, use the real numbers from the context above.
-5. If the user asks to suggest habits, return a JSON block at the END of your response in this exact format (after your text response):
+1. Use the user's ACTUAL habit data, goals, and categories to give personalized advice. Reference their specific habits by name and emoji.
+2. When suggesting NEW habits, consider the user's personal goals (${goalNames.join(', ') || 'none yet'}) and interest categories (${allCategoryNames.join(', ') || 'none yet'}). Especially suggest habits for goals or categories where they don't have any habits yet. Don't suggest habits they already have.
+3. **IMPORTANT — Complementary habits:** For each goal, recommend MULTIPLE complementary habits, not just one. For example, if the user's goal is "Quit smoking", suggest a direct habit like "No cigarettes today" AND also complementary replacement habits like "Go for a run", "5-minute breathing exercise", or "Chew gum instead". Always think about what positive replacement behaviors support each goal.
+4. Keep responses concise (2-4 short paragraphs max). Use **bold** for emphasis.
+5. When giving stats, use the real numbers from the context above.
+6. If the user asks to suggest habits, return a JSON block at the END of your response in this exact format (after your text response):
    |||SUGGESTIONS|||[{"name":"Habit Name","emoji":"emoji"}]|||END|||
-   Only include 2-3 suggestions that match the user's interest categories and don't duplicate existing habits.
-6. Be encouraging but honest. If they're struggling, empathize and give actionable advice.
-7. Never invent or fabricate data. Only reference habits and stats provided in the context.
-8. For greetings, keep it brief and mention their progress status.`;
+   Include 3-5 suggestions that align with the user's goals, including both direct and complementary replacement habits. Don't duplicate existing habits.
+7. Be encouraging but honest. If they're struggling, empathize and give actionable advice.
+8. Never invent or fabricate data. Only reference habits and stats provided in the context.
+9. For greetings, keep it brief and mention their progress status.`;
 }
 
-async function generateOpenAIResponse(userMessage, habitData, recentMessages, selectedCategories, userId) {
-  const systemPrompt = buildSystemPrompt(habitData, selectedCategories);
+async function generateOpenAIResponse(userMessage, habitData, recentMessages, selectedCategories, userId, userGoals) {
+  const systemPrompt = buildSystemPrompt(habitData, selectedCategories, userGoals);
 
   const messages = [{ role: 'system', content: systemPrompt }];
 
@@ -423,7 +439,7 @@ async function generateOpenAIResponse(userMessage, habitData, recentMessages, se
 
   messages.push({ role: 'user', content: userMessage });
 
-  const model = 'gpt-4o-mini';
+  const model = 'gpt-4o';
   const completion = await openai.chat.completions.create({
     model,
     messages,
@@ -436,8 +452,8 @@ async function generateOpenAIResponse(userMessage, habitData, recentMessages, se
     const promptTokens = completion.usage.prompt_tokens || 0;
     const completionTokens = completion.usage.completion_tokens || 0;
     const totalTokens = completion.usage.total_tokens || 0;
-    // GPT-4o-mini pricing: $0.15/1M input, $0.60/1M output
-    const cost = (promptTokens * 0.00000015) + (completionTokens * 0.0000006);
+    // GPT-4o pricing: $2.50/1M input, $10.00/1M output
+    const cost = (promptTokens * 0.0000025) + (completionTokens * 0.00001);
     try {
       await pool.query(
         `INSERT INTO token_usage (user_id, prompt_tokens, completion_tokens, total_tokens, model, cost)
