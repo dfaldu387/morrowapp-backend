@@ -152,6 +152,11 @@ const migration = `
     created_at      TIMESTAMPTZ DEFAULT NOW()
   );
 
+  -- Column additions for already-existing tables.
+  -- CREATE TABLE IF NOT EXISTS above is a no-op on a deployed database, so any
+  -- column added to an existing table must also be listed here to be applied.
+  ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS accent_color VARCHAR(20) DEFAULT '#FE8DA1';
+
   -- Indexes
   CREATE INDEX IF NOT EXISTS idx_habits_user_id ON habits(user_id);
   CREATE INDEX IF NOT EXISTS idx_habit_completions_habit_id ON habit_completions(habit_id);
