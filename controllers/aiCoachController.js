@@ -6,7 +6,9 @@ const subscribeNonces = new Map(); // userId -> { nonce, expiresAt }
 
 const HISTORY_RETENTION_DAYS = 7;
 const FREE_MESSAGE_LIMIT = 50;
-const SUBSCRIBER_MESSAGE_LIMIT = 50;
+// Must stay comfortably above FREE_MESSAGE_LIMIT: when the two are equal, paying buys
+// nothing but an early reset of the monthly counter and the paywall cannot convert.
+const SUBSCRIBER_MESSAGE_LIMIT = 300;
 
 // Initialize OpenAI client (only if API key is configured)
 const openai = process.env.OPENAI_API_KEY
@@ -260,7 +262,7 @@ exports.subscribe = async (req, res, next) => {
     subscribeNonces.delete(req.user.id);
 
     // Only reset the monthly count when the user becomes a subscriber; activating again
-    // (e.g. Restore Purchases) must not hand out a fresh 50 messages.
+    // (e.g. Restore Purchases) must not hand out a fresh allowance.
     const result = await pool.query(
       `INSERT INTO ai_usage (user_id, is_subscribed, period_messages, period_start, updated_at)
        VALUES ($1, true, 0, CURRENT_DATE, NOW())
